@@ -455,10 +455,14 @@ def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
         st.info("側邊欄先填 DeepSeek API 金鑰，對話框才會回覆。")
     for index, row in enumerate(history):
         st.markdown(f"**你：** {row['ask']}")
-        st.write(row["answer"])
-        brief = tutor_engine.extract_chart_brief(row["answer"])
+        body, brief = tutor_engine.split_chart_answer(row["answer"])
+        if body:
+            st.write(body)
         if brief:
-            st.caption("已讀到圖表描述，可按下方按鈕依描述生圖。")
+            with st.expander("圖形描述", expanded=False):
+                st.markdown(f"**{tutor_engine.CHART_BRIEF_MARKER}**")
+                st.write(brief)
+                st.caption("展開後可閱讀細節；按下方「生成輔助圖表」會依此描述製圖。")
         chart_key = chart_cache_key(item, row["ask"], row["answer"])
         chart = st.session_state.chart_cache.get(chart_key) or {}
         has_code = bool(chart.get("code"))

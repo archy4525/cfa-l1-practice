@@ -504,6 +504,16 @@ def extract_chart_brief(answer: str) -> str:
     return text.split(marker, 1)[1].strip()[:900]
 
 
+def split_chart_answer(answer: str) -> tuple[str, str]:
+    """Return (main reply without chart brief, chart brief body)."""
+    text = str(answer or "")
+    marker = CHART_BRIEF_MARKER
+    if marker not in text:
+        return text.strip(), ""
+    head, tail = text.split(marker, 1)
+    return head.strip(), tail.strip()[:900]
+
+
 def chart_user_payload(item: dict, ask: str, latest_answer: str) -> str:
     """Lean user message: current item + latest Q&A conclusion only."""
     options = "\n".join(f"{letter}. {text}" for letter, text in (item.get("options") or {}).items())

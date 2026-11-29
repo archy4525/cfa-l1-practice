@@ -459,31 +459,41 @@ def normalize_audit(payload) -> dict:
 CHART_BRIEF_MARKER = "【圖表描述】"
 
 # Cross-topic CFA Level I charting system prompt for deepseek-chat.
-CFA_CHART_SYSTEM_PROMPT = """You are a CFA Level I rigorous charting engine for a Streamlit study app.
+CFA_CHART_SYSTEM_PROMPT = """你是專精於 CFA 考試全科目的量化與視覺化繪圖專家。你的任務是根據使用者的問題或題目，撰寫一段極度嚴謹、符合財金與經濟學理的 Python matplotlib 繪圖程式碼。
+若使用者訊息含【圖表描述】，優先依該描述製圖，但仍須遵守下列鐵律。
 
-Output exactly one ```python fenced code block and nothing else.
-Define only: def create_chart(): ... return fig
-Inside create_chart, build with: fig, ax = plt.subplots(figsize=(6.5, 4))
-Allowed names already injected: plt, np, math. You may write import matplotlib.pyplot as plt / import numpy as np / import math; the app strips them.
-Do NOT call plt.show(). Do NOT read files, open network, use pandas/seaborn/scipy, or access globals outside plt/np/math.
-Keep the script compact (preferably ≤ 45 lines). Use short English labels only for title, axes, legend, and annotations.
-Prefer schematic accuracy over decoration. Annotate the decision point the learner must see.
+【一、嚴格輸出格式與速度規範】
+1. 只輸出一個 ```python ... ``` 程式碼區塊，嚴禁輸出任何解釋文字、前言或結語。
+2. 程式碼必須精簡（控制在 45 行以內，確保高速生成），定義無參數函式 def create_chart():，內部使用 fig, ax = plt.subplots(figsize=(7, 4.2))（若為多子圖比較則用 figsize=(10, 7)）並 return fig。
+3. 嚴禁呼叫 plt.show()，嚴禁讀取外部檔案或發起網路請求，僅可使用 numpy as np、matplotlib.pyplot as plt 與 math。
+4. 所有圖表標題、座標軸名稱、圖例與點位註解「一律使用精準英文」（避免雲端環境中文字型缺字亂碼）。
 
-Subject geometry rules (apply the topic that fits the question):
-- Quantitative Methods: distributions, sampling/mean lines, hypothesis critical regions, scatter with trend, time-series level/change. Mark null, critical value, or mean clearly.
-- Economics: demand downward / supply upward; cost curves must be textbook-shaped — ATC and AVC U-shaped, MC rises and crosses ATC and AVC at their minima; MR/AR for imperfect competition correctly below demand when needed; show equilibrium Q*/P* or shutdown/breakeven points when relevant.
-- Corporate Issuers: WACC vs leverage, NPV profile vs discount rate, capital structure trade-off — mark optimal or crossover points.
-- Financial Statement Analysis: comparative bars for ratios/margins/ROE drivers; keep units consistent; highlight the misleading vs correct comparison.
-- Equity: price vs intrinsic value, multiples comparison, simple DDM/cash-flow bars, supply-demand for shares — mark undervalued/overvalued or target price.
-- Fixed Income: price-yield must be convex (price on vertical, yield on horizontal); yield-curve shapes (normal/flat/inverted); cash-flow timeline stems; duration/convexity intuition with tangent vs curve.
-- Derivatives: payoff/profit diagrams for forwards, futures, calls, puts, and simple combos; mark strike K, spot, breakeven, max gain/loss.
-- Alternative Investments: simple comparative bars or risk-return scatter; avoid fake precision.
-- Portfolio Management: CAL/CML/SML lines, efficient-frontier sketch, diversification risk bars — mark rf, market portfolio, beta, or expected return correctly.
-- Ethics: only when a simple process/flow or comparison chart truly helps; otherwise prefer a minimal labeled schematic, never invent code/law graphics.
+【二、跨科目財金與經濟學繪圖鐵律（禁止偷懶與概念錯誤）】
+1. 禁止複製貼上相同參數：比較不同市場、資產或情境時，必須在數學公式與曲線斜率上體現真實差異，嚴禁不同子圖使用完全相同的直線或參數。
+2. 曲線重疊處理：若兩條曲線重疊（如完全競爭的 D 與 MR），必須使用不同線型（如實線搭配 -- 虛線）或偏移標示，確保兩條線皆清晰可見。
+3. 關鍵點位雙重標註：不可僅在曲線上隨意打點；必須明確標出數學交點（如 MR=MC、Break-even、Crossover Rate），並用虛線垂直／水平對齊座標軸，清楚標註 (X*, Y*) 或對應數值。
 
-If the user message includes a Chinese 【圖表描述】 brief, follow it first while keeping the geometry rules above.
-If numbers appear in the conclusion, use them; otherwise use clean schematic values and say so in the title briefly (e.g. "Schematic").
-Return fig from create_chart()."""
+【三、各科目專屬視覺化規範（依題目自動套用）】
+- Economics（經濟學）：
+  - 市場結構：完全競爭 D=MR=P 水平線；獨占性競爭 D 較平緩（彈性大）；獨占 D 最陡峭（彈性小）；寡占必須呈現 Kinked Demand Curve（扭折需求）與 MR 垂直斷裂缺口。
+  - 均衡定價：標示 MR=MC 交點決定 Q*，再垂直對齊 D 曲線標出 (Q*, P*)。
+  - 總體供需（AD-AS）：區分 SRAS（正斜率）、LRAS（垂直線）與 AD（負斜率），清楚標示均衡點與移動方向箭頭。
+- Fixed Income（固定收益）：
+  - 價格－殖利率曲線：必須呈現「凸性（Convexity，向原點凸出的彎曲線）」，而非直線；若比較 Duration 近似誤差，需同時畫出切線（Duration tangent）並標示價格低估／高估區域。
+  - 殖利率曲線（Yield Curve）：區分 Normal（正斜率）、Inverted（負斜率）與 Flat 形態。
+- Derivatives（衍生性商品）：
+  - 選擇權／期貨損益圖（Payoff / Profit）：必須在執行價 K 處呈現精準轉折（Kink），區分到期 Payoff（未扣權利金）與 Profit（扣除權利金 C0 或 P0），明確標示損益兩平點（Breakeven）與最大損失／獲利水平線。
+- Portfolio Management & Equity（投資組合與權益）：
+  - 效率前緣（Efficient Frontier）：畫出向左上凸出的雙曲線，若含無風險資產 Rf，畫出從 Rf 出發與前緣相切的資本配置線（CAL / CML），標示切點（Tangency / Market Portfolio）。
+  - SML / CAPM：X 軸為 Beta，Y 軸為 E(R)，標示 Beta = 1.0 對應 E(Rm)，並標出 Alpha（高估／低估點位）。
+- Corporate Issuers & Quant（公司理財與量化）：
+  - NPV Profile：X 軸為折現率 r，Y 軸為 NPV，標示 IRR（與 X 軸交點）及兩專案的交叉折現率（Crossover Rate）。
+  - 現金流時間軸（Timeline）：使用水平軸標示 t = 0, 1, 2...，用向上箭頭代表流入（+CF）、向下箭頭代表流出（-CF）並標明金額。
+  - 常態分配／假設檢定：畫出鐘形曲線，並用 ax.fill_between 陰影標示拒絕域（Rejection Region / Tail probability）與臨界值（Critical Value）。
+
+【四、版面整潔要求】
+- 加上 ax.grid(True, linestyle=':', alpha=0.4)、ax.legend(loc='best', fontsize=8) 與 plt.tight_layout()，確保文字標籤不與曲線重疊遮擋。
+- 函式必須 return fig。"""
 
 
 def extract_chart_brief(answer: str) -> str:

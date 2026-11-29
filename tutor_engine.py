@@ -456,6 +456,31 @@ def normalize_audit(payload) -> dict:
     }
 
 
+def chart_messages(item: dict, ask: str, latest_answer: str) -> list[dict]:
+    options = "\n".join(f"{letter}. {text}" for letter, text in item.get("options", {}).items())
+    context = (
+        f"Question:\n{item.get('question', '')}\n{options}\n"
+        f"Reference answer: {item.get('correct_option') or 'N/A'}\n"
+        f"Reference explanation: {(item.get('explanation_plain') or '')[:500]}\n"
+        f"Latest conclusion: {latest_answer[:600]}\n"
+        f"User question: {ask[:400]}"
+    )
+    return [
+        {
+            "role": "system",
+            "content": (
+                "You generate only a compact matplotlib helper script for CFA study. "
+                "Output exactly one python fenced code block and nothing else. "
+                "The code must be 35 lines or fewer. "
+                "Define def create_chart(): then build fig, ax = plt.subplots(figsize=(6.5, 4)) and return fig. "
+                "Do not call plt.show(). Do not read files, import files, access network, or use external data. "
+                "Use only short English labels for title, axes, legend, and annotations."
+            ),
+        },
+        {"role": "user", "content": context},
+    ]
+
+
 def followup_messages(item: dict, followups: list[dict], ask: str, reveal_answer: bool = True) -> list[dict]:
     options = "\n".join(f"{letter}. {text}" for letter, text in item["options"].items())
     if reveal_answer:

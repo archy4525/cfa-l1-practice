@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import re
 import hashlib
 import hmac
 import json
@@ -45,6 +47,7 @@ def init() -> None:
     st.session_state.setdefault("tutor_error", "")
     st.session_state.setdefault("tutor_retry", None)
     st.session_state.setdefault("tutor_diagnosis", "")
+    st.session_state.setdefault("chart_cache", {})
 
 
 def record() -> dict:
@@ -144,6 +147,10 @@ def consume_stream(stream) -> str:
 def call_chat(messages: list[dict], stream: bool = False):
     model, temperature = settings()
     return tutor_engine.chat(api_key(), model, temperature, messages, record(), stream=stream)
+
+
+def call_chart_chat(messages: list[dict]) -> str:
+    return tutor_engine.chat(api_key(), "deepseek-chat", 0.2, messages, record(), stream=False)
 
 
 def store_generated(series: dict, payload, parent_history_id: str = "") -> list[dict]:
@@ -449,6 +456,19 @@ def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
     for index, row in enumerate(history):
         st.markdown(f"**你：** {row['ask']}")
         st.write(row["answer"])
+        chart_key = chart_cache_key(item, row["ask"], row["answer"])
+        chart = st.session_state.chart_cache.get(chart_key)
+        if chart and chart.get("error"):
+            st.caption(f"圖表生成失敗：{chart['error']}")
+        if chart and chart.get("code"):
+            render_chart_result(chart)
+        action_left, action_right = st.columns(2)
+        if action_left.button("📊 畫圖輔助理解", key=f"chart-{bucket}-{index}"):
+            build_chart(item, row["ask"], row["answer"])
+            st.rerun()
+        if chart and chart.get("error") and action_right.button("🔄 重新生成圖表", key=f"rechart-{bucket}-{index}"):
+            build_chart(item, row["ask"], row["answer"], force=True)
+            st.rerun()
         if st.button("★ 存為重點筆記", key=f"note-{bucket}-{index}"):
             save_note(
                 f"{row['ask']}\n{row['answer']}",
@@ -496,6 +516,85 @@ def ask_follow(ask: str, item: dict | None = None, reveal_answer: bool = True, b
             exc,
             {"kind": "follow", "ask": ask, "reveal": reveal_answer, "bucket": bucket, "item": item},
         )
+
+
+def chart_cache_key(item: dict, ask: str, answer: str) -> str:
+    seed = f"{item.get('item_id','')}|{ask}|{answer}"
+    return hashlib.sha1(seed.encode("utf-8")).hexdigest()
+
+
+def extract_python_block(text: str) -> str:
+    match = re.search(r"```python\s*(.+?)```", text or "", re.S | re.I)
+    if not match:
+        raise TutorError("沒有收到可執行的 python 程式碼區塊。")
+    code = match.group(1).strip()
+    if len(code.splitlines()) > 35:
+        raise TutorError("圖表程式超過 35 行，已拒絕執行。")
+    return code
+
+
+def run_chart_code(code: str):
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    scope = {"plt": plt, "np": np, "math": math, "__builtins__": {}}
+    try:
+        exec(code, scope, scope)
+    except Exception as exc:
+        raise TutorError(f"圖表程式語法或執行失敗：{exc}") from exc
+    create_chart = scope.get("create_chart")
+    if not callable(create_chart):
+        raise TutorError("圖表程式沒有定義 create_chart()。")
+    try:
+        fig = create_chart()
+    except Exception as exc:
+        raise TutorError(f"create_chart() 執行失敗：{exc}") from exc
+    if fig is None:
+        raise TutorError("create_chart() 沒有回傳圖表。")
+    return fig
+
+
+def render_chart_result(chart: dict) -> None:
+    if chart.get("error"):
+        return
+    code = chart.get("code") or ""
+    fig = None
+    try:
+        fig = run_chart_code(code)
+        st.pyplot(fig)
+    except TutorError as exc:
+        chart["error"] = str(exc)
+        st.caption(f"圖表生成失敗：{exc}")
+    finally:
+        try:
+            import matplotlib.pyplot as plt
+
+            plt.close(fig)
+        except Exception:
+            pass
+
+
+def build_chart(item: dict, ask: str, answer: str, force: bool = False) -> None:
+    key = chart_cache_key(item, ask, answer)
+    cache = st.session_state.chart_cache
+    if not force and key in cache and cache[key].get("code"):
+        return
+    clear_error()
+    try:
+        with st.spinner("正在生成圖表"):
+            raw = call_chart_chat(tutor_engine.chart_messages(item, ask, answer))
+            code = extract_python_block(raw)
+            fig = run_chart_code(code)
+            try:
+                import matplotlib.pyplot as plt
+
+                plt.close(fig)
+            except Exception:
+                pass
+        cache[key] = {"code": code, "error": ""}
+    except TutorError as exc:
+        cache[key] = {"code": cache.get(key, {}).get("code", ""), "error": str(exc)}
+        show_error(exc, None)
 
 
 def wrong_rows() -> list[dict]:

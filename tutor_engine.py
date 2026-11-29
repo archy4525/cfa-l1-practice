@@ -456,20 +456,34 @@ def normalize_audit(payload) -> dict:
     }
 
 
+CHART_BRIEF_MARKER = "【圖表描述】"
+
+
+def extract_chart_brief(answer: str) -> str:
+    text = str(answer or "")
+    marker = CHART_BRIEF_MARKER
+    if marker not in text:
+        return ""
+    return text.split(marker, 1)[1].strip()[:900]
+
+
 def chart_messages(item: dict, ask: str, latest_answer: str) -> list[dict]:
     options = "\n".join(f"{letter}. {text}" for letter, text in item.get("options", {}).items())
+    brief = extract_chart_brief(latest_answer)
+    design = brief or latest_answer[:700]
     context = (
+        f"Chart brief from tutor (follow this first):\n{design}\n\n"
         f"Question:\n{item.get('question', '')}\n{options}\n"
         f"Reference answer: {item.get('correct_option') or 'N/A'}\n"
-        f"Reference explanation: {(item.get('explanation_plain') or '')[:500]}\n"
-        f"Latest conclusion: {latest_answer[:600]}\n"
+        f"Reference explanation: {(item.get('explanation_plain') or '')[:400]}\n"
         f"User question: {ask[:400]}"
     )
     return [
         {
             "role": "system",
             "content": (
-                "You generate only a compact matplotlib helper script for CFA study. "
+                "You turn the tutor's chart brief into a compact matplotlib helper script for CFA study. "
+                "Follow the chart brief faithfully: chart type, axes, curves/bars, and key numbers. "
                 "Output exactly one python fenced code block and nothing else. "
                 "The code must be 35 lines or fewer. "
                 "Define def create_chart(): then build fig, ax = plt.subplots(figsize=(6.5, 4)) and return fig. "
@@ -499,12 +513,18 @@ def followup_messages(item: dict, followups: list[dict], ask: str, reveal_answer
         stable += f"\n最新審核：{review[:900]}"
     prior = followups[-3:]
     prior_text = "\n".join(f"問：{row['ask']}\n答：{row['answer']}" for row in prior) or "（還沒有追問）"
+    chart_hint = (
+        "本程式會在你回覆下方提供「畫圖輔助理解」：使用者按下後，會依你寫的圖表描述自動生成圖。"
+        "若用圖會更好懂，在回覆結尾另起一行寫【圖表描述】，用簡短條列寫圖類型、橫軸、縱軸、要畫什麼、關鍵數字或曲線；"
+        "不要寫程式碼、不要寫 import。不需要圖就不要加【圖表描述】。"
+    )
     dynamic = (
         f"本題最近追問：\n{prior_text}\n\n新的追問：{ask}\n"
-        "只用繁體中文，直接回答，150 到 250 字。不要重寫整題。"
+        "只用繁體中文直接回答，正文 150 到 250 字，不要重寫整題。"
+        "若需畫圖，結尾可再加【圖表描述】條列，這段不算進正文字數。"
     )
     return [
-        {"role": "system", "content": f"你是 CFA Level I 白話助教。{guard}"},
+        {"role": "system", "content": f"你是 CFA Level I 白話助教。{guard}{chart_hint}"},
         {"role": "user", "content": stable},
         {"role": "assistant", "content": "只根據這一題回答。"},
         {"role": "user", "content": dynamic},

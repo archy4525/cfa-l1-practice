@@ -533,10 +533,28 @@ def extract_python_block(text: str) -> str:
     return code
 
 
+def sanitize_chart_code(code: str) -> str:
+    cleaned = []
+    allowed = {
+        "import matplotlib.pyplot as plt",
+        "import numpy as np",
+        "import math",
+    }
+    for line in code.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("import ") or stripped.startswith("from "):
+            if stripped in allowed:
+                continue
+            raise TutorError("圖表程式包含不允許的 import。")
+        cleaned.append(line)
+    return "\n".join(cleaned).strip()
+
+
 def run_chart_code(code: str):
     import matplotlib.pyplot as plt
     import numpy as np
 
+    code = sanitize_chart_code(code)
     scope = {"plt": plt, "np": np, "math": math, "__builtins__": {}}
     try:
         exec(code, scope, scope)

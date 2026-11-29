@@ -547,8 +547,8 @@ def extract_python_block(text: str) -> str:
     if not match:
         raise TutorError("沒有收到可執行的 python 程式碼區塊。")
     code = match.group(1).strip()
-    if len(code.splitlines()) > 45:
-        raise TutorError("圖表程式超過 45 行，已拒絕執行。")
+    if len(code.splitlines()) > 80:
+        raise TutorError("圖表程式超過 80 行，已拒絕執行。")
     return code
 
 

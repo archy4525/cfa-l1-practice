@@ -464,7 +464,7 @@ CFA_CHART_SYSTEM_PROMPT = """你是專精於 CFA 考試全科目的量化與視�
 
 【一、嚴格輸出格式與速度規範】
 1. 只輸出一個 ```python ... ``` 程式碼區塊，嚴禁輸出任何解釋文字、前言或結語。
-2. 程式碼必須精簡（控制在 45 行以內，確保高速生成），定義無參數函式 def create_chart():，內部使用 fig, ax = plt.subplots(figsize=(7, 4.2))（若為多子圖比較則用 figsize=(10, 7)）並 return fig。
+2. 程式碼必須精簡（目標 60 行以內、硬上限 80 行），定義無參數函式 def create_chart():，內部使用 fig, ax = plt.subplots(figsize=(7, 4.2))（若為多子圖比較則用 figsize=(10, 7)）並 return fig。合併可共用的計算，避免冗餘註解。
 3. 嚴禁呼叫 plt.show()，嚴禁讀取外部檔案或發起網路請求，僅可使用 numpy as np、matplotlib.pyplot as plt 與 math。
 4. 所有圖表標題、座標軸名稱、圖例與點位註解「一律使用精準英文」（避免雲端環境中文字型缺字亂碼）。
 

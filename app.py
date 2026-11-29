@@ -550,12 +550,42 @@ def sanitize_chart_code(code: str) -> str:
     return "\n".join(cleaned).strip()
 
 
+def chart_builtins() -> dict:
+    import builtins
+
+    # Keep the sandbox small, but allow the names chart code usually needs.
+    names = (
+        "True",
+        "False",
+        "None",
+        "abs",
+        "bool",
+        "dict",
+        "enumerate",
+        "float",
+        "int",
+        "len",
+        "list",
+        "max",
+        "min",
+        "pow",
+        "range",
+        "round",
+        "sorted",
+        "str",
+        "sum",
+        "tuple",
+        "zip",
+    )
+    return {name: getattr(builtins, name) for name in names}
+
+
 def run_chart_code(code: str):
     import matplotlib.pyplot as plt
     import numpy as np
 
     code = sanitize_chart_code(code)
-    scope = {"plt": plt, "np": np, "math": math, "__builtins__": {}}
+    scope = {"plt": plt, "np": np, "math": math, "__builtins__": chart_builtins()}
     try:
         exec(code, scope, scope)
     except Exception as exc:

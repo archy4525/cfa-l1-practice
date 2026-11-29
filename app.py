@@ -450,7 +450,7 @@ def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
     history = st.session_state.setdefault(bucket, [])
     st.divider()
     st.markdown("**問 DeepSeek 這題**")
-    st.caption("問這一題哪裡不懂。需要圖時再按「生成輔助圖表」（不自動呼叫）。若回覆附【圖表描述】會優先依描述製圖。")
+    st.caption("問這一題哪裡不懂。圖表描述、生圖按鈕與圖片都收在「圖形描述」裡，點開才會展開。")
     if not api_key():
         st.info("側邊欄先填 DeepSeek API 金鑰，對話框才會回覆。")
     for index, row in enumerate(history):
@@ -458,39 +458,39 @@ def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
         body, brief = tutor_engine.split_chart_answer(row["answer"])
         if body:
             st.write(body)
-        if brief:
-            with st.expander("圖形描述", expanded=False):
+        with st.expander("圖形描述", expanded=False):
+            if brief:
                 st.markdown(f"**{tutor_engine.CHART_BRIEF_MARKER}**")
                 st.write(brief)
-                st.caption("展開後可閱讀細節；按下方「生成輔助圖表」會依此描述製圖。")
-        chart_key = chart_cache_key(item, row["ask"], row["answer"])
-        chart = st.session_state.chart_cache.get(chart_key) or {}
-        has_code = bool(chart.get("code"))
-        has_error = bool(chart.get("error"))
-        if has_error:
-            st.caption(f"圖表生成失敗：{chart['error']}")
-        if has_code and not has_error:
-            render_chart_result(chart)
-            # render_chart_result may mark a runtime error; refresh flags
+            else:
+                st.caption("此回覆沒有【圖表描述】；仍可依問答結論生成輔助圖。")
+            chart_key = chart_cache_key(item, row["ask"], row["answer"])
+            chart = st.session_state.chart_cache.get(chart_key) or {}
+            has_code = bool(chart.get("code"))
             has_error = bool(chart.get("error"))
-        if has_code and not chart.get("error"):
-            tweak = st.text_input(
-                "微調說明",
-                key=f"tweak-{bucket}-{index}",
-                placeholder="例如：把 ATC 加上去／曲線斜率區分清楚",
-            )
-            fix_left, fix_right = st.columns(2)
-            if fix_left.button("🔄 修正重畫", key=f"rechart-{bucket}-{index}"):
-                revise_chart(item, row["ask"], row["answer"], tweak.strip())
-                st.rerun()
-            if fix_right.button("🔄 重新生成圖表", key=f"regen-{bucket}-{index}"):
-                build_chart(item, row["ask"], row["answer"], force=True)
-                st.rerun()
-        else:
-            label = "🔄 重新生成圖表" if has_error else "📊 生成輔助圖表"
-            if st.button(label, key=f"chart-{bucket}-{index}"):
-                build_chart(item, row["ask"], row["answer"], force=bool(has_error))
-                st.rerun()
+            if has_error:
+                st.caption(f"圖表生成失敗：{chart['error']}")
+            if has_code and not has_error:
+                render_chart_result(chart)
+                has_error = bool(chart.get("error"))
+            if has_code and not chart.get("error"):
+                tweak = st.text_input(
+                    "微調說明",
+                    key=f"tweak-{bucket}-{index}",
+                    placeholder="例如：把 ATC 加上去／曲線斜率區分清楚",
+                )
+                fix_left, fix_right = st.columns(2)
+                if fix_left.button("🔄 修正重畫", key=f"rechart-{bucket}-{index}"):
+                    revise_chart(item, row["ask"], row["answer"], tweak.strip())
+                    st.rerun()
+                if fix_right.button("🔄 重新生成圖表", key=f"regen-{bucket}-{index}"):
+                    build_chart(item, row["ask"], row["answer"], force=True)
+                    st.rerun()
+            else:
+                label = "🔄 重新生成圖表" if has_error else "📊 生成輔助圖表"
+                if st.button(label, key=f"chart-{bucket}-{index}"):
+                    build_chart(item, row["ask"], row["answer"], force=bool(has_error))
+                    st.rerun()
         if st.button("★ 存為重點筆記", key=f"note-{bucket}-{index}"):
             save_note(
                 f"{row['ask']}\n{row['answer']}",

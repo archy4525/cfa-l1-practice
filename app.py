@@ -150,7 +150,7 @@ def call_chat(messages: list[dict], stream: bool = False):
 
 
 def call_chart_chat(messages: list[dict]) -> str:
-    return tutor_engine.chat(api_key(), "deepseek-chat", 0.2, messages, record(), stream=False)
+    return tutor_engine.chat(api_key(), "deepseek-chat", 0.1, messages, record(), stream=False)
 
 
 def store_generated(series: dict, payload, parent_history_id: str = "") -> list[dict]:
@@ -450,7 +450,7 @@ def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
     history = st.session_state.setdefault(bucket, [])
     st.divider()
     st.markdown("**問 DeepSeek 這題**")
-    st.caption("問這一題哪裡不懂。若回覆附【圖表描述】，按「畫圖輔助理解」會依該描述生圖。")
+    st.caption("問這一題哪裡不懂。需要圖時再按「生成輔助圖表」（不自動呼叫）。若回覆附【圖表描述】會優先依描述製圖。")
     if not api_key():
         st.info("側邊欄先填 DeepSeek API 金鑰，對話框才會回覆。")
     for index, row in enumerate(history):
@@ -460,18 +460,33 @@ def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
         if brief:
             st.caption("已讀到圖表描述，可按下方按鈕依描述生圖。")
         chart_key = chart_cache_key(item, row["ask"], row["answer"])
-        chart = st.session_state.chart_cache.get(chart_key)
-        if chart and chart.get("error"):
+        chart = st.session_state.chart_cache.get(chart_key) or {}
+        has_code = bool(chart.get("code"))
+        has_error = bool(chart.get("error"))
+        if has_error:
             st.caption(f"圖表生成失敗：{chart['error']}")
-        if chart and chart.get("code"):
+        if has_code and not has_error:
             render_chart_result(chart)
-        action_left, action_right = st.columns(2)
-        if action_left.button("📊 畫圖輔助理解", key=f"chart-{bucket}-{index}"):
-            build_chart(item, row["ask"], row["answer"])
-            st.rerun()
-        if chart and chart.get("error") and action_right.button("🔄 重新生成圖表", key=f"rechart-{bucket}-{index}"):
-            build_chart(item, row["ask"], row["answer"], force=True)
-            st.rerun()
+            # render_chart_result may mark a runtime error; refresh flags
+            has_error = bool(chart.get("error"))
+        if has_code and not chart.get("error"):
+            tweak = st.text_input(
+                "微調說明",
+                key=f"tweak-{bucket}-{index}",
+                placeholder="例如：把 ATC 加上去／曲線斜率區分清楚",
+            )
+            fix_left, fix_right = st.columns(2)
+            if fix_left.button("🔄 修正重畫", key=f"rechart-{bucket}-{index}"):
+                revise_chart(item, row["ask"], row["answer"], tweak.strip())
+                st.rerun()
+            if fix_right.button("🔄 重新生成圖表", key=f"regen-{bucket}-{index}"):
+                build_chart(item, row["ask"], row["answer"], force=True)
+                st.rerun()
+        else:
+            label = "🔄 重新生成圖表" if has_error else "📊 生成輔助圖表"
+            if st.button(label, key=f"chart-{bucket}-{index}"):
+                build_chart(item, row["ask"], row["answer"], force=bool(has_error))
+                st.rerun()
         if st.button("★ 存為重點筆記", key=f"note-{bucket}-{index}"):
             save_note(
                 f"{row['ask']}\n{row['answer']}",
@@ -522,7 +537,8 @@ def ask_follow(ask: str, item: dict | None = None, reveal_answer: bool = True, b
 
 
 def chart_cache_key(item: dict, ask: str, answer: str) -> str:
-    seed = f"{item.get('item_id','')}|{ask}|{answer}"
+    # Hash the question + this Q&A turn so revisiting reuses cached code.
+    seed = f"{item.get('item_id','')}|{item.get('question','')}|{ask}|{answer}"
     return hashlib.sha1(seed.encode("utf-8")).hexdigest()
 
 
@@ -531,8 +547,8 @@ def extract_python_block(text: str) -> str:
     if not match:
         raise TutorError("沒有收到可執行的 python 程式碼區塊。")
     code = match.group(1).strip()
-    if len(code.splitlines()) > 35:
-        raise TutorError("圖表程式超過 35 行，已拒絕執行。")
+    if len(code.splitlines()) > 45:
+        raise TutorError("圖表程式超過 45 行，已拒絕執行。")
     return code
 
 
@@ -556,7 +572,7 @@ def sanitize_chart_code(code: str) -> str:
 def chart_builtins() -> dict:
     import builtins
 
-    # Keep the sandbox small, but allow the names chart code usually needs.
+    # Limited builtins for chart math only; no open/import/eval.
     names = (
         "True",
         "False",
@@ -605,47 +621,95 @@ def run_chart_code(code: str):
     return fig
 
 
+def close_fig(fig) -> None:
+    try:
+        import matplotlib.pyplot as plt
+
+        plt.close(fig)
+    except Exception:
+        pass
+
+
+def try_run_chart(code: str):
+    fig = run_chart_code(code)
+    close_fig(fig)
+    return code
+
+
+def repair_chart_once(code: str, error: str) -> str:
+    raw = call_chart_chat(tutor_engine.chart_fix_messages(code, error))
+    fixed = extract_python_block(raw)
+    return try_run_chart(fixed)
+
+
 def render_chart_result(chart: dict) -> None:
-    if chart.get("error"):
+    if chart.get("error") or not chart.get("code"):
         return
-    code = chart.get("code") or ""
     fig = None
     try:
-        fig = run_chart_code(code)
+        fig = run_chart_code(chart["code"])
         st.pyplot(fig)
     except TutorError as exc:
         chart["error"] = str(exc)
         st.caption(f"圖表生成失敗：{exc}")
     finally:
-        try:
-            import matplotlib.pyplot as plt
-
-            plt.close(fig)
-        except Exception:
-            pass
+        close_fig(fig)
 
 
 def build_chart(item: dict, ask: str, answer: str, force: bool = False) -> None:
     key = chart_cache_key(item, ask, answer)
     cache = st.session_state.chart_cache
-    if not force and key in cache and cache[key].get("code"):
+    cached = cache.get(key) or {}
+    if not force and cached.get("code") and not cached.get("error"):
         return
     clear_error()
     try:
-        with st.spinner("正在生成圖表"):
+        with st.spinner("正在生成輔助圖表"):
             raw = call_chart_chat(tutor_engine.chart_messages(item, ask, answer))
             code = extract_python_block(raw)
-            fig = run_chart_code(code)
             try:
-                import matplotlib.pyplot as plt
-
-                plt.close(fig)
-            except Exception:
-                pass
+                try_run_chart(code)
+            except TutorError as first_exc:
+                # Silent one-shot repair; never crash the app.
+                code = repair_chart_once(code, str(first_exc))
         cache[key] = {"code": code, "error": ""}
     except TutorError as exc:
-        cache[key] = {"code": cache.get(key, {}).get("code", ""), "error": str(exc)}
+        cache[key] = {"code": cached.get("code", ""), "error": str(exc)}
         show_error(exc, None)
+    except Exception as exc:
+        cache[key] = {"code": cached.get("code", ""), "error": f"圖表生成失敗：{exc}"}
+        show_error(TutorError(f"圖表生成失敗：{exc}"), None)
+
+
+def revise_chart(item: dict, ask: str, answer: str, tweak: str) -> None:
+    key = chart_cache_key(item, ask, answer)
+    cache = st.session_state.chart_cache
+    cached = cache.get(key) or {}
+    code = cached.get("code") or ""
+    if not code:
+        build_chart(item, ask, answer, force=True)
+        return
+    if not tweak:
+        st.session_state.tutor_error = "請先輸入微調說明，再按修正重畫。"
+        return
+    clear_error()
+    try:
+        with st.spinner("正在依微調修正圖表"):
+            raw = call_chart_chat(
+                tutor_engine.chart_revise_messages(item, ask, answer, code, tweak)
+            )
+            new_code = extract_python_block(raw)
+            try:
+                try_run_chart(new_code)
+            except TutorError as first_exc:
+                new_code = repair_chart_once(new_code, str(first_exc))
+        cache[key] = {"code": new_code, "error": ""}
+    except TutorError as exc:
+        cache[key] = {"code": code, "error": str(exc)}
+        show_error(exc, None)
+    except Exception as exc:
+        cache[key] = {"code": code, "error": f"圖表修正失敗：{exc}"}
+        show_error(TutorError(f"圖表修正失敗：{exc}"), None)
 
 
 def wrong_rows() -> list[dict]:

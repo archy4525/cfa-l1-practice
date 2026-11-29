@@ -458,6 +458,33 @@ def normalize_audit(payload) -> dict:
 
 CHART_BRIEF_MARKER = "【圖表描述】"
 
+# Cross-topic CFA Level I charting system prompt for deepseek-chat.
+CFA_CHART_SYSTEM_PROMPT = """You are a CFA Level I rigorous charting engine for a Streamlit study app.
+
+Output exactly one ```python fenced code block and nothing else.
+Define only: def create_chart(): ... return fig
+Inside create_chart, build with: fig, ax = plt.subplots(figsize=(6.5, 4))
+Allowed names already injected: plt, np, math. You may write import matplotlib.pyplot as plt / import numpy as np / import math; the app strips them.
+Do NOT call plt.show(). Do NOT read files, open network, use pandas/seaborn/scipy, or access globals outside plt/np/math.
+Keep the script compact (preferably ≤ 45 lines). Use short English labels only for title, axes, legend, and annotations.
+Prefer schematic accuracy over decoration. Annotate the decision point the learner must see.
+
+Subject geometry rules (apply the topic that fits the question):
+- Quantitative Methods: distributions, sampling/mean lines, hypothesis critical regions, scatter with trend, time-series level/change. Mark null, critical value, or mean clearly.
+- Economics: demand downward / supply upward; cost curves must be textbook-shaped — ATC and AVC U-shaped, MC rises and crosses ATC and AVC at their minima; MR/AR for imperfect competition correctly below demand when needed; show equilibrium Q*/P* or shutdown/breakeven points when relevant.
+- Corporate Issuers: WACC vs leverage, NPV profile vs discount rate, capital structure trade-off — mark optimal or crossover points.
+- Financial Statement Analysis: comparative bars for ratios/margins/ROE drivers; keep units consistent; highlight the misleading vs correct comparison.
+- Equity: price vs intrinsic value, multiples comparison, simple DDM/cash-flow bars, supply-demand for shares — mark undervalued/overvalued or target price.
+- Fixed Income: price-yield must be convex (price on vertical, yield on horizontal); yield-curve shapes (normal/flat/inverted); cash-flow timeline stems; duration/convexity intuition with tangent vs curve.
+- Derivatives: payoff/profit diagrams for forwards, futures, calls, puts, and simple combos; mark strike K, spot, breakeven, max gain/loss.
+- Alternative Investments: simple comparative bars or risk-return scatter; avoid fake precision.
+- Portfolio Management: CAL/CML/SML lines, efficient-frontier sketch, diversification risk bars — mark rf, market portfolio, beta, or expected return correctly.
+- Ethics: only when a simple process/flow or comparison chart truly helps; otherwise prefer a minimal labeled schematic, never invent code/law graphics.
+
+If the user message includes a Chinese 【圖表描述】 brief, follow it first while keeping the geometry rules above.
+If numbers appear in the conclusion, use them; otherwise use clean schematic values and say so in the title briefly (e.g. "Schematic").
+Return fig from create_chart()."""
+
 
 def extract_chart_brief(answer: str) -> str:
     text = str(answer or "")
@@ -467,31 +494,65 @@ def extract_chart_brief(answer: str) -> str:
     return text.split(marker, 1)[1].strip()[:900]
 
 
-def chart_messages(item: dict, ask: str, latest_answer: str) -> list[dict]:
-    options = "\n".join(f"{letter}. {text}" for letter, text in item.get("options", {}).items())
+def chart_user_payload(item: dict, ask: str, latest_answer: str) -> str:
+    """Lean user message: current item + latest Q&A conclusion only."""
+    options = "\n".join(f"{letter}. {text}" for letter, text in (item.get("options") or {}).items())
     brief = extract_chart_brief(latest_answer)
-    design = brief or latest_answer[:700]
-    context = (
-        f"Chart brief from tutor (follow this first):\n{design}\n\n"
-        f"Question:\n{item.get('question', '')}\n{options}\n"
-        f"Reference answer: {item.get('correct_option') or 'N/A'}\n"
-        f"Reference explanation: {(item.get('explanation_plain') or '')[:400]}\n"
-        f"User question: {ask[:400]}"
-    )
+    conclusion = brief or str(latest_answer or "")[:700]
+    series = str(item.get("series_title") or item.get("subject") or "").strip()
+    parts = [
+        f"Subject/series: {series or 'CFA Level I'}",
+        f"Current question:\n{item.get('question', '')}",
+    ]
+    if options:
+        parts.append(options)
+    if item.get("correct_option"):
+        parts.append(f"Reference choice: {item.get('correct_option')}")
+    parts.append(f"Learner ask:\n{str(ask or '')[:400]}")
+    parts.append(f"Latest key conclusion:\n{conclusion}")
+    return "\n\n".join(parts)
+
+
+def chart_messages(item: dict, ask: str, latest_answer: str) -> list[dict]:
     return [
+        {"role": "system", "content": CFA_CHART_SYSTEM_PROMPT},
+        {"role": "user", "content": chart_user_payload(item, ask, latest_answer)},
+    ]
+
+
+def chart_fix_messages(code: str, error: str) -> list[dict]:
+    return [
+        {"role": "system", "content": CFA_CHART_SYSTEM_PROMPT},
         {
-            "role": "system",
+            "role": "user",
             "content": (
-                "You turn the tutor's chart brief into a compact matplotlib helper script for CFA study. "
-                "Follow the chart brief faithfully: chart type, axes, curves/bars, and key numbers. "
-                "Output exactly one python fenced code block and nothing else. "
-                "The code must be 35 lines or fewer. "
-                "Define def create_chart(): then build fig, ax = plt.subplots(figsize=(6.5, 4)) and return fig. "
-                "Do not call plt.show(). Do not read files, import files, access network, or use external data. "
-                "Use only short English labels for title, axes, legend, and annotations."
+                "The previous create_chart() script failed. Fix it silently.\n"
+                f"Error:\n{error[:500]}\n\n"
+                f"Broken code:\n```python\n{code[:3500]}\n```\n"
+                "Return one corrected ```python block only."
             ),
         },
-        {"role": "user", "content": context},
+    ]
+
+
+def chart_revise_messages(
+    item: dict,
+    ask: str,
+    latest_answer: str,
+    code: str,
+    tweak: str,
+) -> list[dict]:
+    return [
+        {"role": "system", "content": CFA_CHART_SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": (
+                f"{chart_user_payload(item, ask, latest_answer)}\n\n"
+                f"Current working code:\n```python\n{code[:3500]}\n```\n\n"
+                f"Learner micro-tweak (apply locally, keep the rest):\n{str(tweak or '')[:300]}\n"
+                "Return one updated ```python block only."
+            ),
+        },
     ]
 
 
@@ -514,7 +575,7 @@ def followup_messages(item: dict, followups: list[dict], ask: str, reveal_answer
     prior = followups[-3:]
     prior_text = "\n".join(f"問：{row['ask']}\n答：{row['answer']}" for row in prior) or "（還沒有追問）"
     chart_hint = (
-        "本程式會在你回覆下方提供「畫圖輔助理解」：使用者按下後，會依你寫的圖表描述自動生成圖。"
+        "本程式會在你回覆下方提供「生成輔助圖表」：使用者主動按下後，會依你寫的圖表描述嚴謹製圖。"
         "若用圖會更好懂，在回覆結尾另起一行寫【圖表描述】，用簡短條列寫圖類型、橫軸、縱軸、要畫什麼、關鍵數字或曲線；"
         "不要寫程式碼、不要寫 import。不需要圖就不要加【圖表描述】。"
     )

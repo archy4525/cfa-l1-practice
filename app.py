@@ -179,16 +179,15 @@ def inject_ui_chrome() -> None:
     st.markdown(
         """
 <style>
-div[data-testid="stHorizontalBlock"]:has(.cfa-chat-marker) > div:last-child {
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.cfa-chat-marker) {
   position: sticky;
-  top: 3.5rem;
-  align-self: flex-start;
-  max-height: calc(100vh - 4.25rem);
+  bottom: 0.35rem;
+  z-index: 40;
+  max-height: min(46vh, 560px);
   overflow-y: auto;
-  z-index: 8;
-  padding: 0.15rem 0.35rem 1rem 0.75rem;
-  border-left: 1px solid rgba(49, 51, 63, 0.14);
-  background: var(--background-color, transparent);
+  margin-top: 1rem;
+  background: var(--background-color, #ffffff);
+  box-shadow: 0 -8px 22px rgba(15, 23, 42, 0.08);
 }
 .cfa-chat-marker { display: none; }
 </style>
@@ -471,72 +470,73 @@ def grade(item: dict, choice: str) -> None:
 
 def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
     history = st.session_state.setdefault(bucket, [])
-    st.markdown('<div class="cfa-chat-marker"></div>', unsafe_allow_html=True)
-    st.markdown("**問 DeepSeek 這題**")
-    st.caption("對話區會隨畫面捲動固定在右側。圖表相關內容收在「圖形描述」。")
-    if not api_key():
-        st.info("左側 DeepSeek 側欄展開後填 API 金鑰，對話框才會回覆。")
-    for index, row in enumerate(history):
-        st.markdown(f"**你：** {row['ask']}")
-        body, brief = tutor_engine.split_chart_answer(row["answer"])
-        if body:
-            st.write(body)
-        with st.expander("圖形描述", expanded=False):
-            if brief:
-                st.markdown(f"**{tutor_engine.CHART_BRIEF_MARKER}**")
-                st.write(brief)
-            else:
-                st.caption("此回覆沒有【圖表描述】；仍可依問答結論生成輔助圖。")
-            chart_key = chart_cache_key(item, row["ask"], row["answer"])
-            chart = st.session_state.chart_cache.get(chart_key) or {}
-            has_code = bool(chart.get("code"))
-            has_error = bool(chart.get("error"))
-            if has_error:
-                st.caption(f"圖表生成失敗：{chart['error']}")
-            if has_code and not has_error:
-                render_chart_result(chart)
+    with st.container(border=True):
+        st.markdown('<div class="cfa-chat-marker"></div>', unsafe_allow_html=True)
+        st.markdown("**問 DeepSeek 這題**")
+        st.caption("對話區在頁面下方，捲動時會黏在視窗底部跟著移動。圖表相關內容收在「圖形描述」。")
+        if not api_key():
+            st.info("左側 DeepSeek 側欄展開後填 API 金鑰，對話框才會回覆。")
+        for index, row in enumerate(history):
+            st.markdown(f"**你：** {row['ask']}")
+            body, brief = tutor_engine.split_chart_answer(row["answer"])
+            if body:
+                st.write(body)
+            with st.expander("圖形描述", expanded=False):
+                if brief:
+                    st.markdown(f"**{tutor_engine.CHART_BRIEF_MARKER}**")
+                    st.write(brief)
+                else:
+                    st.caption("此回覆沒有【圖表描述】；仍可依問答結論生成輔助圖。")
+                chart_key = chart_cache_key(item, row["ask"], row["answer"])
+                chart = st.session_state.chart_cache.get(chart_key) or {}
+                has_code = bool(chart.get("code"))
                 has_error = bool(chart.get("error"))
-            if has_code and not chart.get("error"):
-                tweak = st.text_input(
-                    "微調說明",
-                    key=f"tweak-{bucket}-{index}",
-                    placeholder="例如：把 ATC 加上去／曲線斜率區分清楚",
+                if has_error:
+                    st.caption(f"圖表生成失敗：{chart['error']}")
+                if has_code and not has_error:
+                    render_chart_result(chart)
+                    has_error = bool(chart.get("error"))
+                if has_code and not chart.get("error"):
+                    tweak = st.text_input(
+                        "微調說明",
+                        key=f"tweak-{bucket}-{index}",
+                        placeholder="例如：把 ATC 加上去／曲線斜率區分清楚",
+                    )
+                    fix_left, fix_right = st.columns(2)
+                    if fix_left.button("🔄 修正重畫", key=f"rechart-{bucket}-{index}"):
+                        revise_chart(item, row["ask"], row["answer"], tweak.strip())
+                        st.rerun()
+                    if fix_right.button("🔄 重新生成圖表", key=f"regen-{bucket}-{index}"):
+                        build_chart(item, row["ask"], row["answer"], force=True)
+                        st.rerun()
+                else:
+                    label = "🔄 重新生成圖表" if has_error else "📊 生成輔助圖表"
+                    if st.button(label, key=f"chart-{bucket}-{index}"):
+                        build_chart(item, row["ask"], row["answer"], force=bool(has_error))
+                        st.rerun()
+            if st.button("★ 存為重點筆記", key=f"note-{bucket}-{index}"):
+                save_note(
+                    f"{row['ask']}\n{row['answer']}",
+                    {"series_id": item.get("series_id") or "", "title": item.get("series_title") or "未分類"},
+                    "followup",
                 )
-                fix_left, fix_right = st.columns(2)
-                if fix_left.button("🔄 修正重畫", key=f"rechart-{bucket}-{index}"):
-                    revise_chart(item, row["ask"], row["answer"], tweak.strip())
-                    st.rerun()
-                if fix_right.button("🔄 重新生成圖表", key=f"regen-{bucket}-{index}"):
-                    build_chart(item, row["ask"], row["answer"], force=True)
-                    st.rerun()
-            else:
-                label = "🔄 重新生成圖表" if has_error else "📊 生成輔助圖表"
-                if st.button(label, key=f"chart-{bucket}-{index}"):
-                    build_chart(item, row["ask"], row["answer"], force=bool(has_error))
-                    st.rerun()
-        if st.button("★ 存為重點筆記", key=f"note-{bucket}-{index}"):
-            save_note(
-                f"{row['ask']}\n{row['answer']}",
-                {"series_id": item.get("series_id") or "", "title": item.get("series_title") or "未分類"},
-                "followup",
-            )
-    columns = st.columns(len(SHORTCUTS))
-    for column, shortcut in zip(columns, SHORTCUTS):
-        if column.button(shortcut, key=f"short-{bucket}-{shortcut}"):
-            ask_follow(shortcut, item, reveal_answer, bucket)
+        columns = st.columns(len(SHORTCUTS))
+        for column, shortcut in zip(columns, SHORTCUTS):
+            if column.button(shortcut, key=f"short-{bucket}-{shortcut}"):
+                ask_follow(shortcut, item, reveal_answer, bucket)
+                st.rerun()
+        nonce = st.session_state.get(f"{bucket}-nonce", 0)
+        typed = st.text_area(
+            "對話框",
+            placeholder="例如：為什麼不能選 A？這一步的公式怎麼來的？",
+            key=f"chat-{bucket}-{nonce}",
+            height=90,
+        )
+        if st.button("送出", key=f"send-{bucket}") and typed.strip():
+            ask_follow(typed.strip(), item, reveal_answer, bucket)
+            if not st.session_state.tutor_error:
+                st.session_state[f"{bucket}-nonce"] = nonce + 1
             st.rerun()
-    nonce = st.session_state.get(f"{bucket}-nonce", 0)
-    typed = st.text_area(
-        "對話框",
-        placeholder="例如：為什麼不能選 A？這一步的公式怎麼來的？",
-        key=f"chat-{bucket}-{nonce}",
-        height=90,
-    )
-    if st.button("送出", key=f"send-{bucket}") and typed.strip():
-        ask_follow(typed.strip(), item, reveal_answer, bucket)
-        if not st.session_state.tutor_error:
-            st.session_state[f"{bucket}-nonce"] = nonce + 1
-        st.rerun()
 
 
 def ask_follow(ask: str, item: dict | None = None, reveal_answer: bool = True, bucket: str = "current_followups") -> None:
@@ -1075,35 +1075,32 @@ def tab_workbench(bank: dict) -> None:
     if audit:
         item = {**item, "review_text": review_context(audit)}
 
-    question_col, chat_col = st.columns([1.35, 1], gap="large")
-    with question_col:
-        st.markdown(item["question"])
-        for letter, text in item["options"].items():
-            st.markdown(f"**{letter}.** {text}")
-        if not item["correct_option"]:
-            st.warning("這一題沒有參考答案，仍可審核和提問。")
-        else:
-            picked = st.radio("我的答案", list(item["options"]), key=f"bench-pick-{item['item_id']}")
-            if st.button("顯示／比對參考答案"):
-                st.session_state[f"bench-show-{item['item_id']}"] = True
-            if st.session_state.get(f"bench-show-{item['item_id']}"):
-                correct = item["correct_option"]
-                if picked == correct:
-                    st.success(f"和參考答案一致：{correct}")
-                else:
-                    st.error(f"你選了 {picked}。參考答案是 {correct}。")
-                if item.get("explanation_plain"):
-                    st.write(item["explanation_plain"])
-                if item.get("explanation_steps"):
-                    st.write(item["explanation_steps"])
-        if audit:
-            show_audit(audit)
-        elif mode == "貼上一題":
-            if st.button("審核這題是否符合CFA真題", key="paste-audit"):
-                run_audit(item)
-                st.rerun()
-    with chat_col:
-        render_question_chat(item, reveal_answer=True, bucket="bench_followups")
+    st.markdown(item["question"])
+    for letter, text in item["options"].items():
+        st.markdown(f"**{letter}.** {text}")
+    if not item["correct_option"]:
+        st.warning("這一題沒有參考答案，仍可審核和提問。")
+    else:
+        picked = st.radio("我的答案", list(item["options"]), key=f"bench-pick-{item['item_id']}")
+        if st.button("顯示／比對參考答案"):
+            st.session_state[f"bench-show-{item['item_id']}"] = True
+        if st.session_state.get(f"bench-show-{item['item_id']}"):
+            correct = item["correct_option"]
+            if picked == correct:
+                st.success(f"和參考答案一致：{correct}")
+            else:
+                st.error(f"你選了 {picked}。參考答案是 {correct}。")
+            if item.get("explanation_plain"):
+                st.write(item["explanation_plain"])
+            if item.get("explanation_steps"):
+                st.write(item["explanation_steps"])
+    if audit:
+        show_audit(audit)
+    elif mode == "貼上一題":
+        if st.button("審核這題是否符合CFA真題", key="paste-audit"):
+            run_audit(item)
+            st.rerun()
+    render_question_chat(item, reveal_answer=True, bucket="bench_followups")
 
 
 def main() -> None:

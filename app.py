@@ -960,11 +960,11 @@ def pasted_item() -> dict | None:
     }
 
 
-def show_topic_intro(bank: dict, topic_id: str, pool: list[dict]) -> None:
+def show_topic_intro(bank: dict, topic_id: str, pool: list[dict], expanded: bool = True) -> None:
     info = quiz_logic.briefing(bank, topic_id, pool)
     with st.expander(
         f"本系列學習目標：{info['topic_id']} {info['title_en']}｜{info['title_zh']}",
-        expanded=True,
+        expanded=expanded,
     ):
         st.markdown("**本組子主題**")
         for subtopic in info["subtopics"]:
@@ -1007,8 +1007,10 @@ def bank_choice_item(bank: dict) -> dict | None:
     if st.session_state.get("bench_last_topic") != topic_id:
         st.session_state.bench_last_topic = topic_id
         st.session_state[f"bench_ready_{topic_id}"] = False
-    show_topic_intro(bank, topic_id, pool)
-    if not st.session_state.get(f"bench_ready_{topic_id}"):
+    ready = bool(st.session_state.get(f"bench_ready_{topic_id}"))
+    # Before start: keep briefing open. After start: collapse so it does not crowd the question.
+    show_topic_intro(bank, topic_id, pool, expanded=not ready)
+    if not ready:
         if st.button("開始作答", type="primary", key=f"bench-start-{topic_id}"):
             st.session_state[f"bench_ready_{topic_id}"] = True
             st.rerun()

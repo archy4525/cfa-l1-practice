@@ -179,59 +179,18 @@ def inject_ui_chrome() -> None:
     st.markdown(
         """
 <style>
-/* Keep only the composer dock pinned; history stays in normal page flow. */
+/* Pin the composer to the top of the viewport while scrolling the question. */
 div[data-testid="stVerticalBlockBorderWrapper"]:has(.cfa-chat-dock) {
-  position: fixed !important;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 1000;
-  width: 100%;
-  max-height: min(36vh, 420px);
-  overflow-y: auto;
-  margin: 0 !important;
-  padding: 0.55rem 1.1rem 0.85rem;
+  position: sticky;
+  top: 3.25rem;
+  z-index: 60;
   background: var(--background-color, #ffffff);
-  border-top: 1px solid rgba(49, 51, 63, 0.16);
-  box-shadow: 0 -10px 28px rgba(15, 23, 42, 0.12);
-}
-body:has(.cfa-chat-dock) section.main .block-container {
-  padding-bottom: 38vh !important;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.06);
 }
 .cfa-chat-dock { display: none; }
 </style>
         """,
         unsafe_allow_html=True,
-    )
-
-
-def scroll_main_to_top() -> None:
-    """Counter Streamlit focusing the chat box and jumping to the page bottom."""
-    import streamlit.components.v1 as components
-
-    components.html(
-        """
-<script>
-(function () {
-  const go = () => {
-    const doc = window.parent.document;
-    const spots = [
-      doc.querySelector('[data-testid="stAppViewContainer"]'),
-      doc.querySelector('section.main'),
-      doc.scrollingElement,
-      doc.documentElement,
-      doc.body
-    ];
-    spots.forEach((el) => { if (el) el.scrollTo(0, 0); });
-    window.parent.scrollTo(0, 0);
-  };
-  go();
-  setTimeout(go, 60);
-  setTimeout(go, 220);
-})();
-</script>
-        """,
-        height=0,
     )
 
 
@@ -507,13 +466,38 @@ def grade(item: dict, choice: str) -> None:
     persist()
 
 
-def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
+def render_chat_composer(item: dict, reveal_answer: bool, bucket: str) -> None:
+    """Input dock. Place near the top so Chrome does not jump to the page bottom."""
+    with st.container(border=True):
+        st.markdown('<div class="cfa-chat-dock"></div>', unsafe_allow_html=True)
+        st.markdown("**問 DeepSeek 這題**")
+        st.caption("對話框黏在上方，往下看題時仍會跟著。")
+        if not api_key():
+            st.info("左側 DeepSeek 側欄展開後填 API 金鑰，對話框才會回覆。")
+        columns = st.columns(len(SHORTCUTS))
+        for column, shortcut in zip(columns, SHORTCUTS):
+            if column.button(shortcut, key=f"short-{bucket}-{shortcut}"):
+                ask_follow(shortcut, item, reveal_answer, bucket)
+                st.rerun()
+        nonce = st.session_state.get(f"{bucket}-nonce", 0)
+        typed = st.text_area(
+            "對話框",
+            placeholder="例如：為什麼不能選 A？這一步的公式怎麼來的？",
+            key=f"chat-{bucket}-{nonce}",
+            height=90,
+        )
+        if st.button("送出", key=f"send-{bucket}") and typed.strip():
+            ask_follow(typed.strip(), item, reveal_answer, bucket)
+            if not st.session_state.tutor_error:
+                st.session_state[f"{bucket}-nonce"] = nonce + 1
+            st.rerun()
+
+
+def render_chat_history(item: dict, bucket: str) -> None:
     history = st.session_state.setdefault(bucket, [])
-    # History stays in normal page flow under the question so the view starts at the top.
-    if history:
-        st.markdown("**DeepSeek 回覆**")
-    elif not api_key():
-        st.info("左側 DeepSeek 側欄展開後填 API 金鑰，對話框才會回覆。")
+    if not history:
+        return
+    st.markdown("**DeepSeek 回覆**")
     for index, row in enumerate(history):
         st.markdown(f"**你：** {row['ask']}")
         body, brief = tutor_engine.split_chart_answer(row["answer"])
@@ -559,28 +543,10 @@ def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
                 "followup",
             )
 
-    # Composer stays fixed at the viewport bottom and follows while scrolling.
-    with st.container(border=True):
-        st.markdown('<div class="cfa-chat-dock"></div>', unsafe_allow_html=True)
-        st.markdown("**問 DeepSeek 這題**")
-        st.caption("輸入列固定在畫面底部，可一邊看題一邊提問。")
-        columns = st.columns(len(SHORTCUTS))
-        for column, shortcut in zip(columns, SHORTCUTS):
-            if column.button(shortcut, key=f"short-{bucket}-{shortcut}"):
-                ask_follow(shortcut, item, reveal_answer, bucket)
-                st.rerun()
-        nonce = st.session_state.get(f"{bucket}-nonce", 0)
-        typed = st.text_area(
-            "對話框",
-            placeholder="例如：為什麼不能選 A？這一步的公式怎麼來的？",
-            key=f"chat-{bucket}-{nonce}",
-            height=90,
-        )
-        if st.button("送出", key=f"send-{bucket}") and typed.strip():
-            ask_follow(typed.strip(), item, reveal_answer, bucket)
-            if not st.session_state.tutor_error:
-                st.session_state[f"{bucket}-nonce"] = nonce + 1
-            st.rerun()
+
+def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
+    render_chat_composer(item, reveal_answer, bucket)
+    render_chat_history(item, bucket)
 
 
 def ask_follow(ask: str, item: dict | None = None, reveal_answer: bool = True, bucket: str = "current_followups") -> None:
@@ -1136,8 +1102,6 @@ def bank_choice_item(bank: dict) -> dict | None:
 def tab_workbench(bank: dict) -> None:
     answering = bench_answering()
     if answering:
-        # Land at the question top; the chat composer is pinned separately.
-        scroll_main_to_top()
         item = bank_answer_item(bank)
         mode = "從題庫選"
     else:
@@ -1158,6 +1122,10 @@ def tab_workbench(bank: dict) -> None:
     audit = st.session_state.get("bench_reviews", {}).get(item["item_id"])
     if audit:
         item = {**item, "review_text": review_context(audit)}
+
+    # Composer first while answering: avoids Chrome jumping to a bottom text_area.
+    if answering:
+        render_chat_composer(item, reveal_answer=True, bucket="bench_followups")
 
     st.markdown(item["question"])
     for letter, text in item["options"].items():
@@ -1184,9 +1152,10 @@ def tab_workbench(bank: dict) -> None:
         if st.button("審核這題是否符合CFA真題", key="paste-audit"):
             run_audit(item)
             st.rerun()
-    render_question_chat(item, reveal_answer=True, bucket="bench_followups")
     if answering:
-        scroll_main_to_top()
+        render_chat_history(item, bucket="bench_followups")
+    else:
+        render_question_chat(item, reveal_answer=True, bucket="bench_followups")
 
 
 def main() -> None:

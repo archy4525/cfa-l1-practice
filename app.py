@@ -181,18 +181,6 @@ def inject_ui_chrome() -> None:
 <style>
 div[data-testid="stMainBlockContainer"] {
   padding-top: 2.5rem !important;
-  padding-bottom: 0.75rem !important;
-}
-/* Target stLayoutWrapper (direct child of the tab's stVerticalBlock) so sticky works in Streamlit 1.49+. */
-div[data-testid="stLayoutWrapper"]:has(div[class*="st-key-chat_dock_"]),
-div[data-testid="stVerticalBlockBorderWrapper"]:has(div[class*="st-key-chat_dock_"]) {
-  position: sticky !important;
-  bottom: 0 !important;
-  z-index: 80;
-  background: var(--background-color, #ffffff);
-  border-top: 1px solid rgba(49, 51, 63, 0.16);
-  box-shadow: 0 -6px 18px rgba(15, 23, 42, 0.08);
-  padding: 0.4rem 0.75rem 0.45rem;
 }
 </style>
         """,
@@ -518,31 +506,13 @@ def grade(item: dict, choice: str) -> None:
     persist()
 
 
-def render_chat_composer(item: dict, reveal_answer: bool, bucket: str) -> None:
-    """Compact ChatGPT/Gemini-style bottom bar that follows page scroll."""
-    with st.container(key=f"chat_dock_{bucket}"):
-        header_col, *short_cols = st.columns([1.4] + [1] * len(SHORTCUTS))
-        header_col.markdown("**問 DeepSeek 這題**")
-        for column, shortcut in zip(short_cols, SHORTCUTS):
-            if column.button(shortcut, key=f"short-{bucket}-{shortcut}", width="stretch"):
-                ask_follow(shortcut, item, reveal_answer, bucket)
-                st.rerun()
-        prompt = st.chat_input(
-            "問 DeepSeek 這題（例如：為什麼不能選 A？這一步公式怎麼來的？）",
-            key=f"chat-input-{bucket}",
-        )
-        if prompt and prompt.strip():
-            ask_follow(prompt.strip(), item, reveal_answer, bucket)
-            st.rerun()
-        if not api_key():
-            st.caption("提示：展開左側 DeepSeek 側欄填 API 金鑰後即可回覆。")
-
-
-def render_chat_history(item: dict, bucket: str) -> None:
+def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
     history = st.session_state.setdefault(bucket, [])
-    if not history:
-        return
-    st.markdown("**DeepSeek 回覆**")
+    st.divider()
+    st.markdown("**問 DeepSeek 這題**")
+    st.caption("問這一題哪裡不懂。圖表描述、生圖按鈕與圖片都收在「圖形描述」裡，點開才會展開。")
+    if not api_key():
+        st.info("左側 DeepSeek 側欄展開後填 API 金鑰，對話框才會回覆。")
     for index, row in enumerate(history):
         st.markdown(f"**你：** {row['ask']}")
         body, brief = tutor_engine.split_chart_answer(row["answer"])
@@ -587,11 +557,23 @@ def render_chat_history(item: dict, bucket: str) -> None:
                 {"series_id": item.get("series_id") or "", "title": item.get("series_title") or "未分類"},
                 "followup",
             )
-
-
-def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
-    render_chat_history(item, bucket)
-    render_chat_composer(item, reveal_answer, bucket)
+    columns = st.columns(len(SHORTCUTS))
+    for column, shortcut in zip(columns, SHORTCUTS):
+        if column.button(shortcut, key=f"short-{bucket}-{shortcut}"):
+            ask_follow(shortcut, item, reveal_answer, bucket)
+            st.rerun()
+    nonce = st.session_state.get(f"{bucket}-nonce", 0)
+    typed = st.text_area(
+        "對話框",
+        placeholder="例如：為什麼不能選 A？這一步的公式怎麼來的？",
+        key=f"chat-{bucket}-{nonce}",
+        height=90,
+    )
+    if st.button("送出", key=f"send-{bucket}") and typed.strip():
+        ask_follow(typed.strip(), item, reveal_answer, bucket)
+        if not st.session_state.tutor_error:
+            st.session_state[f"{bucket}-nonce"] = nonce + 1
+        st.rerun()
 
 
 def ask_follow(ask: str, item: dict | None = None, reveal_answer: bool = True, bucket: str = "current_followups") -> None:

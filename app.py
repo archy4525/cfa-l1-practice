@@ -175,9 +175,32 @@ def activate(item: dict) -> None:
     persist()
 
 
+def inject_ui_chrome() -> None:
+    st.markdown(
+        """
+<style>
+div[data-testid="stHorizontalBlock"]:has(.cfa-chat-marker) > div:last-child {
+  position: sticky;
+  top: 3.5rem;
+  align-self: flex-start;
+  max-height: calc(100vh - 4.25rem);
+  overflow-y: auto;
+  z-index: 8;
+  padding: 0.15rem 0.35rem 1rem 0.75rem;
+  border-left: 1px solid rgba(49, 51, 63, 0.14);
+  background: var(--background-color, transparent);
+}
+.cfa-chat-marker { display: none; }
+</style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def sidebar(bank: dict) -> None:
     with st.sidebar:
-        st.header("連線")
+        st.header("DeepSeek 連線")
+        st.caption("進入畫面時側欄預設收合；點左上角即可展開或關閉。")
         st.selectbox("模型", ("deepseek-chat", "deepseek-reasoner"), key="tutor_model")
         st.caption("chat 直接回答，比較快。reasoner 會先逐步推理，比較慢，適合計算。拉桿只影響 chat。")
         st.slider("temperature", 0.0, 1.5, 0.3, 0.1, key="tutor_temperature")
@@ -448,11 +471,11 @@ def grade(item: dict, choice: str) -> None:
 
 def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
     history = st.session_state.setdefault(bucket, [])
-    st.divider()
+    st.markdown('<div class="cfa-chat-marker"></div>', unsafe_allow_html=True)
     st.markdown("**問 DeepSeek 這題**")
-    st.caption("問這一題哪裡不懂。圖表描述、生圖按鈕與圖片都收在「圖形描述」裡，點開才會展開。")
+    st.caption("對話區會隨畫面捲動固定在右側。圖表相關內容收在「圖形描述」。")
     if not api_key():
-        st.info("側邊欄先填 DeepSeek API 金鑰，對話框才會回覆。")
+        st.info("左側 DeepSeek 側欄展開後填 API 金鑰，對話框才會回覆。")
     for index, row in enumerate(history):
         st.markdown(f"**你：** {row['ask']}")
         body, brief = tutor_engine.split_chart_answer(row["answer"])
@@ -1003,16 +1026,15 @@ def bank_choice_item(bank: dict) -> dict | None:
         key="bench_qid",
     )
     position = ids.index(qid)
-    previous, nxt, again = st.columns(3)
+    previous, nxt, audit_btn = st.columns(3)
     if previous.button("上一題", disabled=position == 0, width="stretch"):
         st.session_state.bench_jump = ids[position - 1]
         st.rerun()
     if nxt.button("下一題", disabled=position + 1 >= len(ids), width="stretch"):
         st.session_state.bench_jump = ids[position + 1]
         st.rerun()
-    if again.button("再看學習目標", width="stretch"):
-        st.session_state[f"bench_ready_{topic_id}"] = False
-        st.rerun()
+    if audit_btn.button("審核這題是否符合CFA真題", width="stretch"):
+        st.session_state.bench_audit_now = qid
     question = bank["questions"][qid]
     solution = bank["solutions"].get(qid) or {}
     why = solution.get("why_wrong") or {}
@@ -1033,7 +1055,7 @@ def bank_choice_item(bank: dict) -> dict | None:
 
 
 def tab_workbench(bank: dict) -> None:
-    st.subheader("刷題與審題")
+    st.subheader("CFA LEVEL 1 SPACE")
     st.caption("這裡只使用題庫裡的題，或你貼上的題。不會自動另出新題。")
     mode = st.radio("題目來源", ("從題庫選", "貼上一題"), horizontal=True, key="bench_mode")
     item = bank_choice_item(bank) if mode == "從題庫選" else pasted_item()
@@ -1044,46 +1066,61 @@ def tab_workbench(bank: dict) -> None:
     if st.session_state.get("bench_for") != item["item_id"]:
         st.session_state.bench_for = item["item_id"]
         st.session_state.bench_followups = []
-    st.markdown(item["question"])
-    for letter, text in item["options"].items():
-        st.markdown(f"**{letter}.** {text}")
-    if not item["correct_option"]:
-        st.warning("這一題沒有參考答案，仍可審核和提問。")
-    else:
-        picked = st.radio("我的答案", list(item["options"]), key=f"bench-pick-{item['item_id']}")
-        if st.button("顯示／比對參考答案"):
-            st.session_state[f"bench-show-{item['item_id']}"] = True
-        if st.session_state.get(f"bench-show-{item['item_id']}"):
-            correct = item["correct_option"]
-            if picked == correct:
-                st.success(f"和參考答案一致：{correct}")
-            else:
-                st.error(f"你選了 {picked}。參考答案是 {correct}。")
-            if item.get("explanation_plain"):
-                st.write(item["explanation_plain"])
-            if item.get("explanation_steps"):
-                st.write(item["explanation_steps"])
-    if st.button("🔍 審核這題是否符合 CFA 真題"):
+    if st.session_state.get("bench_audit_now") == item["item_id"]:
+        st.session_state.pop("bench_audit_now", None)
         run_audit(item)
     audit = st.session_state.get("bench_reviews", {}).get(item["item_id"])
     if audit:
-        show_audit(audit)
         item = {**item, "review_text": review_context(audit)}
-    render_question_chat(item, reveal_answer=True, bucket="bench_followups")
+
+    question_col, chat_col = st.columns([1.35, 1], gap="large")
+    with question_col:
+        st.markdown(item["question"])
+        for letter, text in item["options"].items():
+            st.markdown(f"**{letter}.** {text}")
+        if not item["correct_option"]:
+            st.warning("這一題沒有參考答案，仍可審核和提問。")
+        else:
+            picked = st.radio("我的答案", list(item["options"]), key=f"bench-pick-{item['item_id']}")
+            if st.button("顯示／比對參考答案"):
+                st.session_state[f"bench-show-{item['item_id']}"] = True
+            if st.session_state.get(f"bench-show-{item['item_id']}"):
+                correct = item["correct_option"]
+                if picked == correct:
+                    st.success(f"和參考答案一致：{correct}")
+                else:
+                    st.error(f"你選了 {picked}。參考答案是 {correct}。")
+                if item.get("explanation_plain"):
+                    st.write(item["explanation_plain"])
+                if item.get("explanation_steps"):
+                    st.write(item["explanation_steps"])
+        if audit:
+            show_audit(audit)
+        elif mode == "貼上一題":
+            if st.button("審核這題是否符合CFA真題", key="paste-audit"):
+                run_audit(item)
+                st.rerun()
+    with chat_col:
+        render_question_chat(item, reveal_answer=True, bucket="bench_followups")
 
 
 def main() -> None:
-    st.set_page_config(page_title="CFA 刷題與審題", layout="centered")
+    st.set_page_config(
+        page_title="CFA LEVEL 1 SPACE",
+        layout="wide",
+        initial_sidebar_state="collapsed",
+    )
     init()
+    inject_ui_chrome()
     if not password_gate():
         return
     bank = cached_bank()
     if st.session_state.get("tutor_boot_error"):
         st.warning(st.session_state.tutor_boot_error)
     sidebar(bank)
-    st.title("CFA 刷題與審題")
+    st.title("CFA LEVEL 1 SPACE")
     st.caption("題目來自已整理的題庫，或你這次貼上的內容。DeepSeek 只在你按審核或提問時才會呼叫。")
-    workbench, classic, library = st.tabs(("刷題與審題", "驗算題庫", "收藏與筆記"))
+    workbench, classic, library = st.tabs(("CFA LEVEL 1 SPACE", "驗算題庫", "收藏與筆記"))
     with workbench:
         tab_workbench(bank)
     with classic:

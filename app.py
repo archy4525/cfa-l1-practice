@@ -21,7 +21,7 @@ from tutor_engine import TutorError
 load_dotenv()
 
 TAGS = ("易錯陷阱", "重要觀念", "計算不熟")
-SHORTCUTS = ("用白話解釋", "拆解計算與選項", "這題合不合考場口味")
+SHORTCUTS = ("用白話解釋", "拆解計算與選項")
 
 
 def secret_value(name: str) -> str:
@@ -520,7 +520,7 @@ def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
                 {"series_id": item.get("series_id") or "", "title": item.get("series_title") or "未分類"},
                 "followup",
             )
-    columns = st.columns(3)
+    columns = st.columns(len(SHORTCUTS))
     for column, shortcut in zip(columns, SHORTCUTS):
         if column.button(shortcut, key=f"short-{bucket}-{shortcut}"):
             ask_follow(shortcut, item, reveal_answer, bucket)

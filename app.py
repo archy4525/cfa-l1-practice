@@ -984,59 +984,13 @@ def show_topic_intro(bank: dict, topic_id: str, pool: list[dict], expanded: bool
         )
 
 
-def bank_choice_item(bank: dict) -> dict | None:
-    subjects = classic_quiz.subject_ids(bank)
-    subject_id = st.selectbox(
-        "科目",
-        subjects,
-        format_func=lambda key: classic_quiz.subject_label(bank, key),
-        key="bench_subject",
-    )
-    topic_ids = classic_quiz.topics_in(bank, subject_id)
-    topic_id = st.selectbox(
-        "主題",
-        topic_ids,
-        format_func=lambda key: classic_quiz.topic_label(bank, key),
-        key=f"bench-topic-{subject_id}",
-    )
+def _pool_for_topic(bank: dict, topic_id: str) -> list[dict]:
     pool = [question for question in bank["questions"].values() if question["topic_id"] == topic_id]
     pool.sort(key=lambda question: question["id"])
-    if not pool:
-        st.info("這個主題沒有題目。")
-        return None
-    if st.session_state.get("bench_last_topic") != topic_id:
-        st.session_state.bench_last_topic = topic_id
-        st.session_state[f"bench_ready_{topic_id}"] = False
-    ready = bool(st.session_state.get(f"bench_ready_{topic_id}"))
-    # Before start: keep briefing open. After start: collapse so it does not crowd the question.
-    show_topic_intro(bank, topic_id, pool, expanded=not ready)
-    if not ready:
-        if st.button("開始作答", type="primary", key=f"bench-start-{topic_id}"):
-            st.session_state[f"bench_ready_{topic_id}"] = True
-            st.rerun()
-        st.caption("先看完上面的學習目標，再按開始作答。")
-        return None
-    ids = [question["id"] for question in pool]
-    if st.session_state.get("bench_jump") in ids:
-        st.session_state.bench_qid = st.session_state.pop("bench_jump")
-    elif st.session_state.get("bench_qid") not in ids:
-        st.session_state.bench_qid = ids[0]
-    qid = st.selectbox(
-        "題目",
-        ids,
-        format_func=lambda key: f"{key}　{bank['questions'][key]['stem'][:42]}",
-        key="bench_qid",
-    )
-    position = ids.index(qid)
-    previous, nxt, audit_btn = st.columns(3)
-    if previous.button("上一題", disabled=position == 0, width="stretch"):
-        st.session_state.bench_jump = ids[position - 1]
-        st.rerun()
-    if nxt.button("下一題", disabled=position + 1 >= len(ids), width="stretch"):
-        st.session_state.bench_jump = ids[position + 1]
-        st.rerun()
-    if audit_btn.button("審核這題是否符合CFA真題", width="stretch"):
-        st.session_state.bench_audit_now = qid
+    return pool
+
+
+def _item_from_bank_question(bank: dict, qid: str) -> dict:
     question = bank["questions"][qid]
     solution = bank["solutions"].get(qid) or {}
     why = solution.get("why_wrong") or {}
@@ -1056,13 +1010,97 @@ def bank_choice_item(bank: dict) -> dict | None:
     }
 
 
+def bench_answering() -> bool:
+    session = st.session_state.get("bench_session") or {}
+    topic_id = session.get("topic_id") or ""
+    return bool(topic_id and st.session_state.get(f"bench_ready_{topic_id}"))
+
+
+def leave_bench_session() -> None:
+    session = st.session_state.get("bench_session") or {}
+    topic_id = session.get("topic_id") or ""
+    if topic_id:
+        st.session_state[f"bench_ready_{topic_id}"] = False
+    st.session_state.bench_session = None
+
+
+def bank_answer_item(bank: dict) -> dict | None:
+    """Question-only view after 開始作答: no subject/topic/briefing chrome."""
+    session = st.session_state.get("bench_session") or {}
+    topic_id = session.get("topic_id") or ""
+    pool = _pool_for_topic(bank, topic_id)
+    if not pool:
+        leave_bench_session()
+        st.info("這個主題沒有題目。")
+        return None
+    ids = [question["id"] for question in pool]
+    if st.session_state.get("bench_jump") in ids:
+        st.session_state.bench_qid = st.session_state.pop("bench_jump")
+    elif st.session_state.get("bench_qid") not in ids:
+        st.session_state.bench_qid = ids[0]
+    qid = st.session_state.bench_qid
+    position = ids.index(qid)
+    back, previous, nxt, audit_btn = st.columns([1.1, 1, 1, 1.6])
+    if back.button("← 換主題", width="stretch"):
+        leave_bench_session()
+        st.rerun()
+    if previous.button("上一題", disabled=position == 0, width="stretch"):
+        st.session_state.bench_jump = ids[position - 1]
+        st.rerun()
+    if nxt.button("下一題", disabled=position + 1 >= len(ids), width="stretch"):
+        st.session_state.bench_jump = ids[position + 1]
+        st.rerun()
+    if audit_btn.button("審核這題是否符合CFA真題", width="stretch"):
+        st.session_state.bench_audit_now = qid
+    st.caption(f"{qid}　{position + 1}/{len(ids)}")
+    return _item_from_bank_question(bank, qid)
+
+
+def bank_choice_item(bank: dict) -> dict | None:
+    subjects = classic_quiz.subject_ids(bank)
+    subject_id = st.selectbox(
+        "科目",
+        subjects,
+        format_func=lambda key: classic_quiz.subject_label(bank, key),
+        key="bench_subject",
+    )
+    topic_ids = classic_quiz.topics_in(bank, subject_id)
+    topic_id = st.selectbox(
+        "主題",
+        topic_ids,
+        format_func=lambda key: classic_quiz.topic_label(bank, key),
+        key=f"bench-topic-{subject_id}",
+    )
+    pool = _pool_for_topic(bank, topic_id)
+    if not pool:
+        st.info("這個主題沒有題目。")
+        return None
+    if st.session_state.get("bench_last_topic") != topic_id:
+        st.session_state.bench_last_topic = topic_id
+        st.session_state[f"bench_ready_{topic_id}"] = False
+        st.session_state.bench_session = None
+    show_topic_intro(bank, topic_id, pool, expanded=True)
+    if st.button("開始作答", type="primary", key=f"bench-start-{topic_id}"):
+        st.session_state.bench_session = {"subject_id": subject_id, "topic_id": topic_id}
+        st.session_state[f"bench_ready_{topic_id}"] = True
+        st.session_state.bench_qid = pool[0]["id"]
+        st.rerun()
+    st.caption("先看完上面的學習目標，再按開始作答。")
+    return None
+
+
 def tab_workbench(bank: dict) -> None:
-    st.subheader("CFA LEVEL 1 SPACE")
-    st.caption("這裡只使用題庫裡的題，或你貼上的題。不會自動另出新題。")
-    mode = st.radio("題目來源", ("從題庫選", "貼上一題"), horizontal=True, key="bench_mode")
-    item = bank_choice_item(bank) if mode == "從題庫選" else pasted_item()
+    answering = bench_answering()
+    if answering:
+        item = bank_answer_item(bank)
+        mode = "從題庫選"
+    else:
+        st.subheader("CFA LEVEL 1 SPACE")
+        st.caption("這裡只使用題庫裡的題，或你貼上的題。不會自動另出新題。")
+        mode = st.radio("題目來源", ("從題庫選", "貼上一題"), horizontal=True, key="bench_mode")
+        item = bank_choice_item(bank) if mode == "從題庫選" else pasted_item()
     if item is None:
-        if mode == "貼上一題":
+        if not answering and mode == "貼上一題":
             st.info("貼上題幹和至少兩個選項後，就可以作答、審核和提問。")
         return
     if st.session_state.get("bench_for") != item["item_id"]:
@@ -1117,8 +1155,9 @@ def main() -> None:
     if st.session_state.get("tutor_boot_error"):
         st.warning(st.session_state.tutor_boot_error)
     sidebar(bank)
-    st.title("CFA LEVEL 1 SPACE")
-    st.caption("題目來自已整理的題庫，或你這次貼上的內容。DeepSeek 只在你按審核或提問時才會呼叫。")
+    if not bench_answering():
+        st.title("CFA LEVEL 1 SPACE")
+        st.caption("題目來自已整理的題庫，或你這次貼上的內容。DeepSeek 只在你按審核或提問時才會呼叫。")
     workbench, classic, library = st.tabs(("CFA LEVEL 1 SPACE", "驗算題庫", "收藏與筆記"))
     with workbench:
         tab_workbench(bank)

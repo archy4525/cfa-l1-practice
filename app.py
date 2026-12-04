@@ -179,20 +179,59 @@ def inject_ui_chrome() -> None:
     st.markdown(
         """
 <style>
-div[data-testid="stVerticalBlockBorderWrapper"]:has(.cfa-chat-marker) {
-  position: sticky;
-  bottom: 0.35rem;
-  z-index: 40;
-  max-height: min(46vh, 560px);
+/* Keep only the composer dock pinned; history stays in normal page flow. */
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.cfa-chat-dock) {
+  position: fixed !important;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1000;
+  width: 100%;
+  max-height: min(36vh, 420px);
   overflow-y: auto;
-  margin-top: 1rem;
+  margin: 0 !important;
+  padding: 0.55rem 1.1rem 0.85rem;
   background: var(--background-color, #ffffff);
-  box-shadow: 0 -8px 22px rgba(15, 23, 42, 0.08);
+  border-top: 1px solid rgba(49, 51, 63, 0.16);
+  box-shadow: 0 -10px 28px rgba(15, 23, 42, 0.12);
 }
-.cfa-chat-marker { display: none; }
+body:has(.cfa-chat-dock) section.main .block-container {
+  padding-bottom: 38vh !important;
+}
+.cfa-chat-dock { display: none; }
 </style>
         """,
         unsafe_allow_html=True,
+    )
+
+
+def scroll_main_to_top() -> None:
+    """Counter Streamlit focusing the chat box and jumping to the page bottom."""
+    import streamlit.components.v1 as components
+
+    components.html(
+        """
+<script>
+(function () {
+  const go = () => {
+    const doc = window.parent.document;
+    const spots = [
+      doc.querySelector('[data-testid="stAppViewContainer"]'),
+      doc.querySelector('section.main'),
+      doc.scrollingElement,
+      doc.documentElement,
+      doc.body
+    ];
+    spots.forEach((el) => { if (el) el.scrollTo(0, 0); });
+    window.parent.scrollTo(0, 0);
+  };
+  go();
+  setTimeout(go, 60);
+  setTimeout(go, 220);
+})();
+</script>
+        """,
+        height=0,
     )
 
 
@@ -470,56 +509,61 @@ def grade(item: dict, choice: str) -> None:
 
 def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
     history = st.session_state.setdefault(bucket, [])
-    with st.container(border=True):
-        st.markdown('<div class="cfa-chat-marker"></div>', unsafe_allow_html=True)
-        st.markdown("**問 DeepSeek 這題**")
-        st.caption("對話區在頁面下方，捲動時會黏在視窗底部跟著移動。圖表相關內容收在「圖形描述」。")
-        if not api_key():
-            st.info("左側 DeepSeek 側欄展開後填 API 金鑰，對話框才會回覆。")
-        for index, row in enumerate(history):
-            st.markdown(f"**你：** {row['ask']}")
-            body, brief = tutor_engine.split_chart_answer(row["answer"])
-            if body:
-                st.write(body)
-            with st.expander("圖形描述", expanded=False):
-                if brief:
-                    st.markdown(f"**{tutor_engine.CHART_BRIEF_MARKER}**")
-                    st.write(brief)
-                else:
-                    st.caption("此回覆沒有【圖表描述】；仍可依問答結論生成輔助圖。")
-                chart_key = chart_cache_key(item, row["ask"], row["answer"])
-                chart = st.session_state.chart_cache.get(chart_key) or {}
-                has_code = bool(chart.get("code"))
+    # History stays in normal page flow under the question so the view starts at the top.
+    if history:
+        st.markdown("**DeepSeek 回覆**")
+    elif not api_key():
+        st.info("左側 DeepSeek 側欄展開後填 API 金鑰，對話框才會回覆。")
+    for index, row in enumerate(history):
+        st.markdown(f"**你：** {row['ask']}")
+        body, brief = tutor_engine.split_chart_answer(row["answer"])
+        if body:
+            st.write(body)
+        with st.expander("圖形描述", expanded=False):
+            if brief:
+                st.markdown(f"**{tutor_engine.CHART_BRIEF_MARKER}**")
+                st.write(brief)
+            else:
+                st.caption("此回覆沒有【圖表描述】；仍可依問答結論生成輔助圖。")
+            chart_key = chart_cache_key(item, row["ask"], row["answer"])
+            chart = st.session_state.chart_cache.get(chart_key) or {}
+            has_code = bool(chart.get("code"))
+            has_error = bool(chart.get("error"))
+            if has_error:
+                st.caption(f"圖表生成失敗：{chart['error']}")
+            if has_code and not has_error:
+                render_chart_result(chart)
                 has_error = bool(chart.get("error"))
-                if has_error:
-                    st.caption(f"圖表生成失敗：{chart['error']}")
-                if has_code and not has_error:
-                    render_chart_result(chart)
-                    has_error = bool(chart.get("error"))
-                if has_code and not chart.get("error"):
-                    tweak = st.text_input(
-                        "微調說明",
-                        key=f"tweak-{bucket}-{index}",
-                        placeholder="例如：把 ATC 加上去／曲線斜率區分清楚",
-                    )
-                    fix_left, fix_right = st.columns(2)
-                    if fix_left.button("🔄 修正重畫", key=f"rechart-{bucket}-{index}"):
-                        revise_chart(item, row["ask"], row["answer"], tweak.strip())
-                        st.rerun()
-                    if fix_right.button("🔄 重新生成圖表", key=f"regen-{bucket}-{index}"):
-                        build_chart(item, row["ask"], row["answer"], force=True)
-                        st.rerun()
-                else:
-                    label = "🔄 重新生成圖表" if has_error else "📊 生成輔助圖表"
-                    if st.button(label, key=f"chart-{bucket}-{index}"):
-                        build_chart(item, row["ask"], row["answer"], force=bool(has_error))
-                        st.rerun()
-            if st.button("★ 存為重點筆記", key=f"note-{bucket}-{index}"):
-                save_note(
-                    f"{row['ask']}\n{row['answer']}",
-                    {"series_id": item.get("series_id") or "", "title": item.get("series_title") or "未分類"},
-                    "followup",
+            if has_code and not chart.get("error"):
+                tweak = st.text_input(
+                    "微調說明",
+                    key=f"tweak-{bucket}-{index}",
+                    placeholder="例如：把 ATC 加上去／曲線斜率區分清楚",
                 )
+                fix_left, fix_right = st.columns(2)
+                if fix_left.button("🔄 修正重畫", key=f"rechart-{bucket}-{index}"):
+                    revise_chart(item, row["ask"], row["answer"], tweak.strip())
+                    st.rerun()
+                if fix_right.button("🔄 重新生成圖表", key=f"regen-{bucket}-{index}"):
+                    build_chart(item, row["ask"], row["answer"], force=True)
+                    st.rerun()
+            else:
+                label = "🔄 重新生成圖表" if has_error else "📊 生成輔助圖表"
+                if st.button(label, key=f"chart-{bucket}-{index}"):
+                    build_chart(item, row["ask"], row["answer"], force=bool(has_error))
+                    st.rerun()
+        if st.button("★ 存為重點筆記", key=f"note-{bucket}-{index}"):
+            save_note(
+                f"{row['ask']}\n{row['answer']}",
+                {"series_id": item.get("series_id") or "", "title": item.get("series_title") or "未分類"},
+                "followup",
+            )
+
+    # Composer stays fixed at the viewport bottom and follows while scrolling.
+    with st.container(border=True):
+        st.markdown('<div class="cfa-chat-dock"></div>', unsafe_allow_html=True)
+        st.markdown("**問 DeepSeek 這題**")
+        st.caption("輸入列固定在畫面底部，可一邊看題一邊提問。")
         columns = st.columns(len(SHORTCUTS))
         for column, shortcut in zip(columns, SHORTCUTS):
             if column.button(shortcut, key=f"short-{bucket}-{shortcut}"):
@@ -1092,6 +1136,8 @@ def bank_choice_item(bank: dict) -> dict | None:
 def tab_workbench(bank: dict) -> None:
     answering = bench_answering()
     if answering:
+        # Land at the question top; the chat composer is pinned separately.
+        scroll_main_to_top()
         item = bank_answer_item(bank)
         mode = "從題庫選"
     else:
@@ -1139,6 +1185,8 @@ def tab_workbench(bank: dict) -> None:
             run_audit(item)
             st.rerun()
     render_question_chat(item, reveal_answer=True, bucket="bench_followups")
+    if answering:
+        scroll_main_to_top()
 
 
 def main() -> None:

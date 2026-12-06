@@ -189,6 +189,11 @@ div[data-testid="stVerticalBlock"] {
 div[data-testid="stMarkdownContainer"] p {
   margin-bottom: 0.35rem;
 }
+[data-testid="stMain"] [data-testid="stMarkdown"] [data-testid="stMarkdownContainer"] p,
+[data-testid="stMain"] [data-testid="stMarkdown"] [data-testid="stMarkdownContainer"] li {
+  font-size: 1.12rem !important;
+  line-height: 1.65 !important;
+}
 hr {
   margin: 0.45rem 0 !important;
 }

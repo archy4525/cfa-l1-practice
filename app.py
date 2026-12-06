@@ -180,7 +180,17 @@ def inject_ui_chrome() -> None:
         """
 <style>
 div[data-testid="stMainBlockContainer"] {
-  padding-top: 2.5rem !important;
+  padding-top: 1.25rem !important;
+  padding-bottom: 1rem !important;
+}
+div[data-testid="stVerticalBlock"] {
+  gap: 0.45rem !important;
+}
+div[data-testid="stMarkdownContainer"] p {
+  margin-bottom: 0.35rem;
+}
+hr {
+  margin: 0.45rem 0 !important;
 }
 </style>
         """,
@@ -509,8 +519,6 @@ def grade(item: dict, choice: str) -> None:
 def render_question_chat(item: dict, reveal_answer: bool, bucket: str) -> None:
     history = st.session_state.setdefault(bucket, [])
     st.divider()
-    st.markdown("**問 DeepSeek 這題**")
-    st.caption("問這一題哪裡不懂。圖表描述、生圖按鈕與圖片都收在「圖形描述」裡，點開才會展開。")
     if not api_key():
         st.info("左側 DeepSeek 側欄展開後填 API 金鑰，對話框才會回覆。")
     for index, row in enumerate(history):
@@ -1163,14 +1171,17 @@ def tab_workbench(bank: dict) -> None:
     if not item["correct_option"]:
         st.warning("這一題沒有參考答案，仍可審核和提問。")
     else:
-        picked = st.radio(
-            "我的答案",
-            list(item["options"]),
-            horizontal=True,
-            key=f"bench-pick-{item['item_id']}",
-        )
-        if st.button("顯示／比對參考答案"):
-            st.session_state[f"bench-show-{item['item_id']}"] = True
+        pick_col, check_col, _ = st.columns([1.2, 1.6, 4.2], vertical_alignment="bottom")
+        with pick_col:
+            picked = st.radio(
+                "我的答案",
+                list(item["options"]),
+                horizontal=True,
+                key=f"bench-pick-{item['item_id']}",
+            )
+        with check_col:
+            if st.button("顯示／比對參考答案"):
+                st.session_state[f"bench-show-{item['item_id']}"] = True
         if st.session_state.get(f"bench-show-{item['item_id']}"):
             correct = item["correct_option"]
             if picked == correct:

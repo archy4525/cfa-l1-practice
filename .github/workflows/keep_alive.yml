@@ -1,0 +1,17 @@
+name: Keep 3 Streamlit Apps Awake
+
+on:
+  schedule:
+    - cron: "0 */8 * * *"
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: gpenessot/streamlit-keep-alive@v1
+        with:
+          timeout: 60
+          app-urls: |
+            https://lyhsfpz86cppgeea6twa6b.streamlit.app/
+            https://storytime-zri9htmeocgctsb3i8dktb.streamlit.app/

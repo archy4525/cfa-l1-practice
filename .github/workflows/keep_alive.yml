@@ -9,9 +9,42 @@ jobs:
   keep-alive:
     runs-on: ubuntu-latest
     steps:
-      - uses: gpenessot/streamlit-keep-alive@v1
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          timeout: 60
-          app-urls: |
+          python-version: "3.12"
+
+      - name: Install Playwright Chromium
+        run: |
+          python -m pip install --upgrade pip
+          pip install playwright
+          playwright install chromium
+
+      - name: Wake and ping Streamlit apps
+        env:
+          APP_URLS: |
             https://lyhsfpz86cppgeea6twa6b.streamlit.app/
             https://storytime-zri9htmeocgctsb3i8dktb.streamlit.app/
+        run: |
+          python - <<'PY'
+          import os
+          from playwright.sync_api import sync_playwright
+
+          urls = [u.strip() for u in os.environ.get("APP_URLS", "").splitlines() if u.strip()]
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True)
+              context = browser.new_context(viewport={"width": 1280, "height": 800})
+              for url in urls:
+                  page = context.new_page()
+                  print(f"Visiting: {url}", flush=True)
+                  page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                  page.wait_for_timeout(5000)
+                  wake_btn = page.get_by_role("button", name="Yes, get this app back up!")
+                  if wake_btn.count() > 0 and wake_btn.first.is_visible():
+                      print(f"Waking sleeping app: {url}", flush=True)
+                      wake_btn.first.click()
+                      page.wait_for_timeout(15000)
+                  print(f"Done: {url} (title={page.title()!r})", flush=True)
+                  page.close()
+              browser.close()
+          PY
